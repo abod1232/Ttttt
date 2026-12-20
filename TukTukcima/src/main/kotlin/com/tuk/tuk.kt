@@ -78,19 +78,62 @@ class TukTukHd : MainAPI() {
     }
 }
 
-override suspend fun search(query: String, page: Int): SearchResponseList? {
+override suspend fun search(query: String, page: Int): SearchResponseList? = coroutineScope {
     val encoded = URLEncoder.encode(query, "utf-8")
-    val url = "$mainUrl/?s=$encoded&tt_page=$page"
+    val page1 = (page - 1) * 2 + 1
+    val page2 = page1 + 1
 
-    val doc = app.get(url).document
-    val results = doc.select("div.tt-work-grid > a, div.Block--Item, li.Small--Box")
-        .mapNotNull { toSearchResult(it) }
+    val urls = listOf(
+        "$mainUrl/?s=$encoded&tt_page=$page1",
+        "$mainUrl/?s=$encoded&tt_page=$page2"
+    )
 
+    val pages = urls.map { url ->
+        async {
+            runCatching {
+                val doc = app.get(url).document
+                val items = doc.select("div.tt-work-grid > a, div.Block--Item, li.Small--Box")
+                    .mapNotNull { toSearchResult(it) }
+                val hasNextPage = doc.selectFirst("nav.tt-pages a[rel=next]") != null
+                Pair(items, hasNextPage)
+            }.getOrDefault(Pair(emptyList(), false))
+        }
+    }.awaitAll()
+
+    val results = pages.flatMap { it.first }
     val cleaned = mergeSimilarResults(results)
-    val hasNext = doc.selectFirst("nav.tt-pages a[rel=next]") != null
 
-    return newSearchResponseList(cleaned, hasNext)
+    // إذا كانت الصفحة الثانية تحتوي على زر "التالي" فهذا يعني وجود صفحة 3 وهكذا عند التمرير
+    val hasNext = pages.lastOrNull()?.second ?: false
+
+    newSearchResponseList(cleaned, cleaned.isNotEmpty() && hasNext)
 }
+    private fun mergeSimilarResults(list: List<SearchResponse>): List<SearchResponse> {
+
+        val grouped = mutableMapOf<String, SearchResponse>()
+
+        for (item in list) {
+
+            val title = item.name
+            if (title.contains("فيلم", true) ||
+                title.contains("فلم", true) ||
+                title.contains("movie", true)
+            ) {
+                grouped[item.url] = item
+                continue
+            }
+            val normalized = title
+                .replace(Regex("""الحلقة\s*\d+"""), "")
+                .replace(Regex("""episode\s*\d+""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\d+$"""), "")
+                .trim()
+            if (!grouped.containsKey(normalized)) {
+                grouped[normalized] = item
+            }
+        }
+
+        return grouped.values.toList()
+    }
 
     override suspend fun load(url: String): LoadResponse {
         val doc = app.get(url).document
