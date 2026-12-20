@@ -102,8 +102,6 @@ override suspend fun search(query: String, page: Int): SearchResponseList? = cor
 
     val results = pages.flatMap { it.first }
     val cleaned = mergeSimilarResults(results)
-
-    // إذا كانت الصفحة الثانية تحتوي على زر "التالي" فهذا يعني وجود صفحة 3 وهكذا عند التمرير
     val hasNext = pages.lastOrNull()?.second ?: false
 
     newSearchResponseList(cleaned, cleaned.isNotEmpty() && hasNext)
